@@ -64,7 +64,9 @@ class _MedsReminderAppState extends State<MedsReminderApp>
     );
     _authApi = widget.authApi ?? AuthApi();
     _fcmService = widget.fcmService ?? FcmService();
-    _pendingInvitationUuid = Uri.base.queryParameters['invitationUUID'];
+    final qParams = Uri.base.queryParameters;
+    _pendingInvitationUuid = qParams['invitationUUID'];
+    _checkPayosPaymentFeedback(qParams);
     _restoreSession();
   }
 
@@ -90,6 +92,66 @@ class _MedsReminderAppState extends State<MedsReminderApp>
     _syncFcm(restoredUser);
     _replaceRoute(_routeFor(restoredUser));
     _scheduleSkipReasonDialog();
+  }
+
+  void _checkPayosPaymentFeedback(Map<String, String> qParams) {
+    final code = qParams['code'];
+    final status = qParams['status'];
+    final cancel = qParams['cancel']?.toLowerCase() == 'true';
+    final orderCode = qParams['orderCode'];
+
+    if (orderCode == null && status == null && code == null) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = _navigatorKey.currentContext;
+      if (context == null) return;
+
+      if (code == '00' || status == 'PAID') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.check_circle_rounded, color: Colors.white),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    orderCode != null
+                        ? 'Thanh toán đơn hàng #$orderCode thành công! Gói VIP đã được kích hoạt.'
+                        : 'Thanh toán VIP thành công! Gói VIP đã được kích hoạt.',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: const Color(0xFF16A34A),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      } else if (cancel || status == 'CANCELLED') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.info_outline_rounded, color: Colors.white),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    orderCode != null
+                        ? 'Giao dịch thanh toán đơn hàng #$orderCode đã bị hủy.'
+                        : 'Giao dịch thanh toán đã bị hủy.',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: const Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    });
   }
 
   Future<void> _login(String email, String password) async {

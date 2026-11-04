@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -300,7 +302,9 @@ class _VipUpgradeModal extends StatefulWidget {
   State<_VipUpgradeModal> createState() => _VipUpgradeModalState();
 }
 
-class _VipUpgradeModalState extends State<_VipUpgradeModal> {
+class _VipUpgradeModalState extends State<_VipUpgradeModal> with WidgetsBindingObserver {
+  static const _orderTtlSeconds = 15 * 60; // 15 phút thời gian chờ thanh toán
+
   bool _loading = true;
   String? _error;
 
@@ -310,13 +314,196 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> {
 
   bool _creatingLink = false;
   PaymentLinkResult? _paymentLinkResult;
+  DateTime? _paymentCreatedAt;
+  int _remainingSeconds = _orderTtlSeconds;
+  bool _isExpired = false;
+
+  Timer? _countdownTimer;
+  Timer? _pollingTimer;
+  bool _isCheckingVip = false;
 
   bool _simulatingWebhook = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _fetchBillingData();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _countdownTimer?.cancel();
+    _pollingTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _paymentLinkResult != null &&
+        !_isExpired) {
+      _checkVipStatus(silent: false);
+    }
+  }
+
+  void _startCountdown() {
+    _countdownTimer?.cancel();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_paymentCreatedAt == null) {
+        timer.cancel();
+        return;
+      }
+      final elapsed = DateTime.now().difference(_paymentCreatedAt!).inSeconds;
+      final remaining = _orderTtlSeconds - elapsed;
+      if (remaining <= 0) {
+        timer.cancel();
+        _stopPolling();
+        if (mounted) {
+          setState(() {
+            _remainingSeconds = 0;
+            _isExpired = true;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _remainingSeconds = remaining;
+          });
+        }
+      }
+    });
+  }
+
+  void _startPolling() {
+    _pollingTimer?.cancel();
+    _pollingTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      _checkVipStatus(silent: true);
+    });
+  }
+
+  void _stopPolling() {
+    _pollingTimer?.cancel();
+    _pollingTimer = null;
+  }
+
+  Future<void> _checkVipStatus({bool silent = false}) async {
+    if (_isCheckingVip) return;
+    _isCheckingVip = true;
+    try {
+      final profile = await widget.billingApi.getUserVipProfile();
+      if (!mounted) return;
+      if (profile.isPremium) {
+        _countdownTimer?.cancel();
+        _stopPolling();
+        widget.onSuccess();
+        if (mounted) {
+          Navigator.of(context).pop();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Row(
+                children: [
+                  Icon(Icons.check_circle_rounded, color: Colors.white),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Thanh toán thành công! Gói VIP đã được kích hoạt.',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              backgroundColor: Color(0xFF16A34A),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } else if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Chưa ghi nhận thanh toán. Vui lòng hoàn tất trên PayOS.'),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (_) {
+    } finally {
+      _isCheckingVip = false;
+    }
+  }
+
+  String _formatRemainingTime(int seconds) {
+    final m = (seconds ~/ 60).toString().padLeft(2, '0');
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  void _resetCurrentOrder() {
+    _countdownTimer?.cancel();
+    _stopPolling();
+    setState(() {
+      _paymentLinkResult = null;
+      _paymentCreatedAt = null;
+      _remainingSeconds = _orderTtlSeconds;
+      _isExpired = false;
+      _error = null;
+    });
+  }
+
+  Future<void> _onSelectPlan(String plan) async {
+    if (_selectedPlan == plan) return;
+    if (_paymentLinkResult != null && !_isExpired) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Đổi gói dịch vụ?'),
+          content: Text(
+            'Đơn hàng #${_paymentLinkResult!.orderCode} đang chờ thanh toán sẽ bị hủy để tạo đơn cho gói mới. Bạn có chắc chắn muốn đổi không?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Giữ đơn cũ'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Đồng ý đổi'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      _resetCurrentOrder();
+    }
+    setState(() => _selectedPlan = plan);
+  }
+
+  Future<void> _confirmCancelOrder() async {
+    if (_paymentLinkResult == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hủy đơn thanh toán?'),
+        content: Text(
+          'Bạn có chắc chắn muốn hủy đơn hàng #${_paymentLinkResult!.orderCode} để tạo đơn mới?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Quay lại'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hủy đơn'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      _resetCurrentOrder();
+    }
   }
 
   Future<void> _fetchBillingData() async {
@@ -352,6 +539,30 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> {
 
   // 3. POST /api/v1/billing/create-payment-link
   Future<void> _handleCreatePaymentLink() async {
+    if (_paymentLinkResult != null && !_isExpired) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Tạo lại đơn thanh toán?'),
+          content: Text(
+            'Đơn hàng #${_paymentLinkResult!.orderCode} hiện tại chưa hoàn tất. Bạn có chắc chắn muốn hủy đơn này và tạo đơn mới?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Quay lại'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Tạo đơn mới'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      _resetCurrentOrder();
+    }
+
     setState(() {
       _creatingLink = true;
       _error = null;
@@ -361,8 +572,13 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> {
       if (mounted) {
         setState(() {
           _paymentLinkResult = result;
+          _paymentCreatedAt = DateTime.now();
+          _remainingSeconds = _orderTtlSeconds;
+          _isExpired = false;
           _creatingLink = false;
         });
+        _startCountdown();
+        _startPolling();
       }
       // Tự động mở link PayOS
       final uri = Uri.tryParse(result.checkoutUrl);
@@ -578,8 +794,7 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> {
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
                             child: InkWell(
-                              onTap: () =>
-                                  setState(() => _selectedPlan = plan.plan),
+                              onTap: () => _onSelectPlan(plan.plan),
                               borderRadius: BorderRadius.circular(16),
                               child: Container(
                                 padding: const EdgeInsets.all(14),
@@ -687,124 +902,263 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> {
                         ],
                         const SizedBox(height: 14),
 
-                        // Nút tạo link thanh toán (POST /create-payment-link)
-                        FilledButton(
-                          onPressed: _creatingLink
-                              ? null
-                              : _handleCreatePaymentLink,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF4F46E5),
-                            minimumSize: const Size.fromHeight(50),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                        // Nút tạo link thanh toán (chỉ hiển thị khi chưa có đơn nào đang chờ)
+                        if (_paymentLinkResult == null)
+                          FilledButton(
+                            onPressed: _creatingLink
+                                ? null
+                                : _handleCreatePaymentLink,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF4F46E5),
+                              minimumSize: const Size.fromHeight(50),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
                             ),
-                          ),
-                          child: _creatingLink
-                              ? const SizedBox(
-                                  width: 24,
-                                  height: 24,
-                                  child: CircularProgressIndicator(
-                                    color: Colors.white,
-                                    strokeWidth: 2.5,
-                                  ),
-                                )
-                              : const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(Icons.payment_rounded, size: 20),
-                                    SizedBox(width: 8),
-                                    Text(
-                                      'Tạo link thanh toán PayOS',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w800,
-                                      ),
+                            child: _creatingLink
+                                ? const SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                      color: Colors.white,
+                                      strokeWidth: 2.5,
                                     ),
-                                  ],
-                                ),
-                        ),
+                                  )
+                                : const Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(Icons.payment_rounded, size: 20),
+                                      SizedBox(width: 8),
+                                      Text(
+                                        'Tạo link thanh toán PayOS',
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                          ),
 
                         // Khối hiển thị khi đã có link PayOS
                         if (_paymentLinkResult != null) ...[
-                          const SizedBox(height: 16),
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF0FDF4),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: const Color(0xFFBBF7D0),
+                          if (!_isExpired) ...[
+                            // Đơn đang trong hạn 15 phút
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDF4),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: const Color(0xFFBBF7D0),
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.hourglass_top_rounded,
+                                        color: Color(0xFF16A34A),
+                                        size: 22,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Đơn hàng #${_paymentLinkResult!.orderCode}',
+                                          style: const TextStyle(
+                                            color: Color(0xFF166534),
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 15,
+                                          ),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFDCFCE7),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: const Text(
+                                          'Chờ thanh toán',
+                                          style: TextStyle(
+                                            color: Color(0xFF15803D),
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.timer_outlined,
+                                        size: 16,
+                                        color: _remainingSeconds < 180
+                                            ? const Color(0xFFDC2626)
+                                            : const Color(0xFF166534),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Hết hạn sau: ${_formatRemainingTime(_remainingSeconds)}',
+                                        style: TextStyle(
+                                          color: _remainingSeconds < 180
+                                              ? const Color(0xFFDC2626)
+                                              : const Color(0xFF166534),
+                                          fontWeight: _remainingSeconds < 180
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  OutlinedButton.icon(
+                                    onPressed: () {
+                                      final uri = Uri.tryParse(
+                                        _paymentLinkResult!.checkoutUrl,
+                                      );
+                                      if (uri != null) {
+                                        launchUrl(
+                                          uri,
+                                          mode: LaunchMode.externalApplication,
+                                        );
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.open_in_browser_rounded,
+                                    ),
+                                    label: const Text(
+                                      'Mở lại trang thanh toán PayOS',
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size.fromHeight(44),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextButton.icon(
+                                          onPressed: _isCheckingVip
+                                              ? null
+                                              : () => _checkVipStatus(silent: false),
+                                          icon: _isCheckingVip
+                                              ? const SizedBox(
+                                                  width: 14,
+                                                  height: 14,
+                                                  child: CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                  ),
+                                                )
+                                              : const Icon(Icons.refresh_rounded),
+                                          label: const Text('Kiểm tra VIP'),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: TextButton.icon(
+                                          onPressed: _confirmCancelOrder,
+                                          icon: const Icon(
+                                            Icons.cancel_outlined,
+                                            color: Color(0xFFDC2626),
+                                          ),
+                                          label: const Text(
+                                            'Hủy đơn này',
+                                            style: TextStyle(
+                                              color: Color(0xFFDC2626),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      if (kDebugMode)
+                                        IconButton(
+                                          onPressed: _simulatingWebhook
+                                              ? null
+                                              : _handleTestPayosWebhook,
+                                          icon: const Icon(Icons.webhook_rounded),
+                                          tooltip: 'Test Webhook',
+                                        ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.check_circle_rounded,
-                                      color: Color(0xFF16A34A),
+                          ] else ...[
+                            // Đơn đã hết hạn (Timeout)
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF2F2),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: const Color(0xFFFECACA),
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.alarm_off_rounded,
+                                        color: Color(0xFFDC2626),
+                                        size: 22,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Đơn hàng #${_paymentLinkResult!.orderCode} đã hết hạn',
+                                          style: const TextStyle(
+                                            color: Color(0xFF991B1B),
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 15,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Liên kết thanh toán đã quá 15 phút. Vui lòng tạo đơn mới để tiếp tục.',
+                                    style: TextStyle(
+                                      color: Color(0xFF7F1D1D),
+                                      fontSize: 13,
                                     ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      'Đơn hàng #${_paymentLinkResult!.orderCode} đã tạo!',
-                                      style: const TextStyle(
-                                        color: Color(0xFF166534),
-                                        fontWeight: FontWeight.w800,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  FilledButton.icon(
+                                    onPressed: _creatingLink
+                                        ? null
+                                        : () {
+                                            _resetCurrentOrder();
+                                            _handleCreatePaymentLink();
+                                          },
+                                    icon: const Icon(Icons.replay_rounded),
+                                    label: const Text('Tạo đơn thanh toán mới'),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: const Color(0xFF4F46E5),
+                                      minimumSize: const Size.fromHeight(44),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
                                       ),
                                     ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                OutlinedButton.icon(
-                                  onPressed: () {
-                                    final uri = Uri.tryParse(
-                                      _paymentLinkResult!.checkoutUrl,
-                                    );
-                                    if (uri != null) {
-                                      launchUrl(
-                                        uri,
-                                        mode: LaunchMode.externalApplication,
-                                      );
-                                    }
-                                  },
-                                  icon: const Icon(
-                                    Icons.open_in_browser_rounded,
                                   ),
-                                  label: const Text(
-                                    'Mở lại trang thanh toán PayOS',
-                                  ),
-                                  style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(44),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextButton.icon(
-                                        onPressed: () {
-                                          widget.onSuccess();
-                                          Navigator.pop(context);
-                                        },
-                                        icon: const Icon(Icons.refresh_rounded),
-                                        label: const Text('Kiểm tra VIP'),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: TextButton.icon(
-                                        onPressed: _simulatingWebhook
-                                            ? null
-                                            : _handleTestPayosWebhook,
-                                        icon: const Icon(Icons.webhook_rounded),
-                                        label: const Text('Test Webhook'),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ],
                     ],
