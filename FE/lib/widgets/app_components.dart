@@ -1,5 +1,8 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
+import '../models/prescription.dart';
 import '../services/billing_api.dart';
 import 'glass.dart';
 import 'pressable.dart';
@@ -962,4 +965,248 @@ Future<void> showDrugInteractionDialog({
       ],
     ),
   );
+}
+
+/// Centered scan state. The barrier blurs and blocks every other button.
+Future<void> showPrescriptionScanOverlay(BuildContext context) {
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    barrierLabel: 'Đang quét đơn thuốc',
+    barrierColor: const Color(0x661F2A54),
+    pageBuilder: (context, _, _) => const PopScope(
+      canPop: false,
+      child: _PrescriptionScanOverlay(),
+    ),
+  );
+}
+
+class _PrescriptionScanOverlay extends StatelessWidget {
+  const _PrescriptionScanOverlay();
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.expand(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+        child: const Center(
+          child: Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.all(Radius.circular(22)),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 32, vertical: 28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 16),
+                  Text(
+                    'Đang quét đơn thuốc...',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                      color: Color(0xFF1F2A54),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shows the unsaved AI draft. Returns true only when the caregiver confirms creation.
+Future<bool> showScannedPrescriptionConfirm({
+  required BuildContext context,
+  required Prescription prescription,
+  String? patientName,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => _ScannedPrescriptionDialog(
+      prescription: prescription,
+      patientName: patientName,
+    ),
+  );
+  return confirmed == true;
+}
+
+class _ScannedPrescriptionDialog extends StatelessWidget {
+  const _ScannedPrescriptionDialog({
+    required this.prescription,
+    this.patientName,
+  });
+
+  final Prescription prescription;
+  final String? patientName;
+
+  @override
+  Widget build(BuildContext context) {
+    final interaction = prescription.interaction;
+    final dates = prescription.endDate == null || prescription.endDate!.isEmpty
+        ? prescription.startDate
+        : '${prescription.startDate} – ${prescription.endDate}';
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Text(
+        'Đơn thuốc AI đọc được',
+        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+      ),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (patientName != null && patientName!.trim().isNotEmpty) ...[
+                Text(
+                  'Bệnh nhân: ${patientName!.trim()}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF5267F4),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Text(
+                prescription.title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 16,
+                  color: Color(0xFF1F2A54),
+                ),
+              ),
+              if (prescription.doctorName != null &&
+                  prescription.doctorName!.trim().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text('Bác sĩ: ${prescription.doctorName}'),
+              ],
+              if (prescription.prescriptionCode != null &&
+                  prescription.prescriptionCode!.trim().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text('Mã đơn: ${prescription.prescriptionCode}'),
+              ],
+              if (dates.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  dates,
+                  style: const TextStyle(color: Color(0xFF687195)),
+                ),
+              ],
+              const SizedBox(height: 14),
+              if (prescription.items.isEmpty)
+                const Text('Không đọc được dòng thuốc nào.')
+              else
+                for (final item in prescription.items) ...[
+                  _ScannedMedicineLine(item: item),
+                  const SizedBox(height: 10),
+                ],
+              if (interaction != null &&
+                  interaction.summary.trim().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  interaction.summary,
+                  style: TextStyle(
+                    height: 1.4,
+                    color: interaction.hasWarning
+                        ? const Color(0xFF9F1239)
+                        : const Color(0xFF166534),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              const Text(
+                'Đơn chưa được lưu. Xác nhận để tạo.',
+                style: TextStyle(color: Color(0xFF687195), fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF5168F4),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text(
+            'Xác nhận tạo đơn',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ScannedMedicineLine extends StatelessWidget {
+  const _ScannedMedicineLine({required this.item});
+
+  final PrescriptionItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final times = item.schedules
+        .map((schedule) => schedule.reminderTime)
+        .where((time) => time.isNotEmpty)
+        .join(', ');
+    final details = <String>[
+      '${_trimAmount(item.dosagePerTime)} ${_unitLabel(item.unit)} / lần',
+      if (item.currentStock > 0) 'Tồn ${item.currentStock}',
+      if (times.isNotEmpty) times,
+    ];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF4F6FF),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            item.medicineName,
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+          if (item.genericName != null && item.genericName!.trim().isNotEmpty)
+            Text(
+              item.genericName!,
+              style: const TextStyle(color: Color(0xFF687195), fontSize: 13),
+            ),
+          const SizedBox(height: 4),
+          Text(details.join(' · ')),
+          if (item.instructions != null && item.instructions!.trim().isNotEmpty)
+            Text(item.instructions!),
+        ],
+      ),
+    );
+  }
+}
+
+String _unitLabel(String unit) {
+  switch (unit) {
+    case 'GOI':
+      return 'gói';
+    case 'CHAI':
+      return 'chai';
+    default:
+      return 'viên';
+  }
+}
+
+String _trimAmount(double value) {
+  if (value == value.roundToDouble()) return value.toInt().toString();
+  return value.toString();
 }

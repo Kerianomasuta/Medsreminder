@@ -141,9 +141,7 @@ class _AppShellState extends State<AppShell>
               controller: widget.networkController,
             )
           : CaregiverHome(
-              key: ValueKey(
-                '${widget.role}$tab${widget.networkController.selectedPatientId}',
-              ),
+              key: ValueKey('${widget.role}$tab'),
               tab: tab,
               userName: widget.userName,
               userEmail: widget.userEmail,
@@ -307,7 +305,7 @@ class _AccountInformationSheetState extends State<_AccountInformationSheet> {
                 const SizedBox(height: 16),
                 _InformationCard(
                   key: const Key('pharmacist-account-information'),
-                  title: 'Thông tin dược sĩ',
+                  title: 'Thông tin user',
                   icon: Icons.badge_outlined,
                   rows: [
                     _InformationValue('Họ và tên', widget.userName),

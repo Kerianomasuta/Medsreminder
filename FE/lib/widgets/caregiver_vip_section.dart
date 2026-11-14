@@ -568,7 +568,11 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> with WidgetsBindingO
       _error = null;
     });
     try {
-      final result = await widget.billingApi.createPaymentLink(_selectedPlan);
+      final result = await widget.billingApi.createPaymentLink(
+        _selectedPlan,
+        returnUrl: paymentReturnUrl(),
+        cancelUrl: paymentCancelUrl(),
+      );
       if (mounted) {
         setState(() {
           _paymentLinkResult = result;
@@ -583,7 +587,7 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> with WidgetsBindingO
       // Tự động mở link PayOS
       final uri = Uri.tryParse(result.checkoutUrl);
       if (uri != null) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
+        await launchUrl(uri, mode: _payosLaunchMode);
       }
     } catch (e) {
       if (mounted) {
@@ -1029,7 +1033,7 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> with WidgetsBindingO
                                       if (uri != null) {
                                         launchUrl(
                                           uri,
-                                          mode: LaunchMode.externalApplication,
+                                          mode: _payosLaunchMode,
                                         );
                                       }
                                     },
@@ -1154,6 +1158,7 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> with WidgetsBindingO
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                     ),
+
                                   ),
                                 ],
                               ),
@@ -1181,6 +1186,10 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> with WidgetsBindingO
     return buffer.toString();
   }
 }
+
+const _payosLaunchMode = kIsWeb
+    ? LaunchMode.platformDefault
+    : LaunchMode.externalApplication;
 
 class _FeatureLine extends StatelessWidget {
   const _FeatureLine({
