@@ -53,6 +53,18 @@ class FakeDailyVoicePlayer implements DailyVoicePlayer {
   }
 
   @override
+  Future<void> playAsset(String assetPath) async {
+    paused = false;
+    _playingCtrl.add(true);
+  }
+
+  @override
+  Future<void> playFile(String filePath) async {
+    paused = false;
+    _playingCtrl.add(true);
+  }
+
+  @override
   Future<void> pause() async {
     paused = true;
     _playingCtrl.add(false);

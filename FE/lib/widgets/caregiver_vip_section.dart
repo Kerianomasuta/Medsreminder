@@ -784,6 +784,13 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> with WidgetsBindingO
                                 subtitle:
                                     'Dán sticky note & lời nhắn 10s lên trang chủ người thân',
                               ),
+                              Divider(height: 16),
+                              _FeatureLine(
+                                icon: Icons.music_note_rounded,
+                                title: 'Chuông báo thức theo sở thích',
+                                subtitle:
+                                    'Chọn nhạc êm dịu, bài hát hoặc giọng nói làm chuông',
+                              ),
                             ],
                           ),
                         ),

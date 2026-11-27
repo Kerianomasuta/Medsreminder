@@ -3,6 +3,11 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { ErrorHandling } from '@lib/error-handling';
 import {
+  MAX_VOICE_AUDIO_BYTES,
+  MAX_VOICE_AUDIO_SECONDS,
+  normalizeAudioMimeType,
+} from '../common/audio-validation.js';
+import {
   PatientCaregiverLink,
   PatientCaregiverLinkDocument,
 } from '../users/schema/patient-caregiver-link.schema.js';
@@ -16,22 +21,9 @@ import {
 } from './schema/daily-message.schema.js';
 
 export const MAX_DAILY_MESSAGE_TEXT_LENGTH = 240;
-export const MAX_DAILY_MESSAGE_AUDIO_SECONDS = 10;
-export const MAX_DAILY_MESSAGE_AUDIO_BYTES = 512 * 1024;
-
-const ALLOWED_AUDIO_MIME_TYPES = new Set([
-  'audio/mp4',
-  'audio/m4a',
-  'audio/x-m4a',
-  'audio/aac',
-  'audio/webm',
-  'audio/ogg',
-  'audio/opus',
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/wav',
-  'audio/x-wav',
-]);
+export const MAX_DAILY_MESSAGE_AUDIO_SECONDS = MAX_VOICE_AUDIO_SECONDS;
+export const MAX_DAILY_MESSAGE_AUDIO_BYTES = MAX_VOICE_AUDIO_BYTES;
+export { normalizeAudioMimeType };
 
 export type UpsertDailyMessageInput = {
   caregiverId: string;
@@ -59,13 +51,6 @@ export function todayInVietnam(now = new Date()): string {
     month: '2-digit',
     day: '2-digit',
   }).format(now);
-}
-
-export function normalizeAudioMimeType(raw?: string | null): string | null {
-  if (!raw) return null;
-  const base = raw.split(';')[0]?.trim().toLowerCase();
-  if (!base) return null;
-  return ALLOWED_AUDIO_MIME_TYPES.has(base) ? base : null;
 }
 
 @Injectable()

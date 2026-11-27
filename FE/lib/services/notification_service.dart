@@ -7,6 +7,7 @@ import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../models/medication_log.dart';
+import 'alarm_sound_service.dart';
 import 'medication_logs_api.dart';
 
 class SkipReasonRequest {
@@ -314,6 +315,12 @@ class NotificationService {
   Future<void> _refreshUpcomingMedicationLogs() async {
     try {
       await processPendingDoseActions();
+      final alarmSync = AlarmSoundSyncService();
+      try {
+        await alarmSync.syncFromRemoteToDevice();
+      } finally {
+        alarmSync.close();
+      }
       final logs = await _medicationLogsApi.list(from: DateTime.now());
       await syncMedicationLogs(logs);
     } catch (error) {

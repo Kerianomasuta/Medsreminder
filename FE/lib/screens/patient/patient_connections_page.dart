@@ -127,6 +127,11 @@ class _PatientConnectionsPageState extends State<PatientConnectionsPage> {
               ),
             ),
           ],
+          const SizedBox(height: 16),
+          AlarmPreferenceCard(
+            patientId: widget.controller.user.id,
+            patientName: widget.controller.user.fullName,
+          ),
           const SizedBox(height: 20),
           Row(
             children: [

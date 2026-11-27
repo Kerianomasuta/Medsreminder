@@ -58,6 +58,7 @@ void main() {
       expect(find.text('1 tháng'), findsOneWidget);
       expect(find.text('1 năm'), findsOneWidget);
       expect(find.text('Gửi thông điệp & ghi âm mỗi ngày'), findsOneWidget);
+      expect(find.text('Chuông báo thức theo sở thích'), findsOneWidget);
       expect(find.text('Tạo link thanh toán PayOS'), findsOneWidget);
     });
 

@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { UserModule } from './users/user.module.js';
 import { RedisModule } from '../utils/redis.module.js'
 import { MongooseModule } from '@nestjs/mongoose';
+import { AlarmPreferencesModule } from './alarm-preferences/alarm-preferences.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { DailyMessagesModule } from './daily-messages/daily-messages.module.js';
@@ -40,6 +41,7 @@ import { DailyMessagesModule } from './daily-messages/daily-messages.module.js';
     AuthModule,
     BillingModule,
     DailyMessagesModule,
+    AlarmPreferencesModule,
     RedisModule,
   ],
 })

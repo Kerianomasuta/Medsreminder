@@ -11,6 +11,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -21,6 +22,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import java.io.File
 
 class ReminderAlarmService : Service() {
 
@@ -51,6 +53,8 @@ class ReminderAlarmService : Service() {
     private var alarmPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private val autoStopHandler = Handler(Looper.getMainLooper())
+    private val fadeHandler = Handler(Looper.getMainLooper())
+    private var fadeStepRunnable: Runnable? = null
 
     private var currentMedicineName: String = "Đến giờ uống thuốc!"
     private var currentDosage: String = "Hãy uống thuốc đúng cữ"
@@ -440,15 +444,98 @@ class ReminderAlarmService : Service() {
         }
     }
 
+    private fun resolvePreferredAlarmUri(): Pair<Uri, Int> {
+        val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val prefs = getSharedPreferences("meds_alarm_prefs", Context.MODE_PRIVATE)
+        val mode = prefs.getString("mode", "SYSTEM") ?: "SYSTEM"
+        val fadeInSec = prefs.getInt("fade_in_sec", 0).coerceIn(0, 10)
+
+        when (mode) {
+            "CAREGIVER_VOICE" -> {
+                val voicePath = prefs.getString("voice_file_path", null)
+                if (!voicePath.isNullOrBlank()) {
+                    val file = File(voicePath)
+                    if (file.exists() && file.length() > 0) {
+                        return Pair(Uri.fromFile(file), fadeInSec)
+                    }
+                }
+            }
+            "CUSTOM_LOCAL" -> {
+                val customPath = prefs.getString("custom_file_path", null)
+                if (!customPath.isNullOrBlank()) {
+                    val file = File(customPath)
+                    if (file.exists() && file.length() > 0) {
+                        return Pair(Uri.fromFile(file), fadeInSec)
+                    }
+                }
+            }
+            "PRESET" -> {
+                val presetId = prefs.getString("preset_id", null)
+                val rawResName = when (presetId) {
+                    "gentle_chime", "warm_piano", "morning_nature" -> presetId
+                    else -> null
+                }
+                if (rawResName != null) {
+                    val resId = resources.getIdentifier(rawResName, "raw", packageName)
+                    if (resId != 0) {
+                        return Pair(
+                            Uri.parse("android.resource://$packageName/$resId"),
+                            fadeInSec
+                        )
+                    }
+                }
+            }
+        }
+        return Pair(fallbackUri, fadeInSec)
+    }
+
+    private fun startFadeIn(fadeInSec: Int) {
+        fadeStepRunnable?.let { fadeHandler.removeCallbacks(it) }
+        if (fadeInSec <= 0) {
+            alarmPlayer?.setVolume(1.0f, 1.0f)
+            return
+        }
+        val totalSteps = (fadeInSec * 4).coerceAtLeast(4)
+        var step = 0
+        alarmPlayer?.setVolume(0.15f, 0.15f)
+        val runnable = object : Runnable {
+            override fun run() {
+                step++
+                val progress = (step.toFloat() / totalSteps.toFloat()).coerceIn(0f, 1f)
+                val volume = 0.15f + 0.85f * progress
+                try {
+                    alarmPlayer?.setVolume(volume, volume)
+                } catch (_: Exception) {}
+                if (step < totalSteps) {
+                    fadeHandler.postDelayed(this, 250L)
+                }
+            }
+        }
+        fadeStepRunnable = runnable
+        fadeHandler.postDelayed(runnable, 250L)
+    }
+
     private fun startAlarmSound() {
         try {
             stopAlarmSound()
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val (alarmUri, fadeInSec) = resolvePreferredAlarmUri()
 
-            alarmPlayer = MediaPlayer().apply {
-                setDataSource(this@ReminderAlarmService, alarmUri)
+            val player = MediaPlayer()
+            try {
+                player.setDataSource(this@ReminderAlarmService, alarmUri)
+            } catch (primaryErr: Exception) {
+                Log.w(TAG, "Preferred alarm audio failed, falling back to system ringtone", primaryErr)
+                player.reset()
+                player.setDataSource(this@ReminderAlarmService, fallbackUri)
+            }
+
+            player.apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ALARM)
@@ -459,13 +546,17 @@ class ReminderAlarmService : Service() {
                 prepare()
                 start()
             }
-            Log.d(TAG, "Alarm sound started (looping)")
+            alarmPlayer = player
+            startFadeIn(fadeInSec)
+            Log.d(TAG, "Alarm sound started (looping, fadeInSec=$fadeInSec)")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start alarm sound", e)
         }
     }
 
     private fun stopAlarmSound() {
+        fadeStepRunnable?.let { fadeHandler.removeCallbacks(it) }
+        fadeStepRunnable = null
         try {
             alarmPlayer?.apply {
                 if (isPlaying) stop()

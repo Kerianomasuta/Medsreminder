@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config'
 import { AdminModule } from './admin/admin.module.js';
+import { AlarmPreferencesModule } from './alarm-preferences/alarm-preferences.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { DailyMessagesModule } from './daily-messages/daily-messages.module.js';
@@ -19,6 +20,7 @@ import { UserModule } from './users/user.module.js';
     }),
 
     AdminModule,
+    AlarmPreferencesModule,
     AuthModule,
     BillingModule,
     DailyMessagesModule,

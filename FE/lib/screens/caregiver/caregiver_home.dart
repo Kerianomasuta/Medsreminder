@@ -595,6 +595,12 @@ class _OverviewPage extends StatelessWidget {
               patientId: bundle.detail.id,
               patientName: bundle.detail.fullName,
             ),
+            const SizedBox(height: 14),
+            AlarmPreferenceCard(
+              patientId: bundle.detail.id,
+              patientName: bundle.detail.fullName,
+              isCaregiverView: true,
+            ),
             const SizedBox(height: 20),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

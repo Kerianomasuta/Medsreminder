@@ -1,36 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { lastValueFrom } from 'rxjs';
+import {
+  inferAudioMimeType,
+  type UploadedAudioFile,
+} from '../common/audio-file.js';
 import { toRpcHttpException } from '../rpc-http-exception.js';
 import type { CreateDailyMessageDto } from './dto/create-daily-message.dto.js';
 import type { ReactDailyMessageDto } from './dto/react-daily-message.dto.js';
+
+export type { UploadedAudioFile };
 
 export type DailyMessageActor = {
   userId: string;
   role: string;
 };
-
-export type UploadedAudioFile = {
-  buffer?: Buffer;
-  mimetype?: string;
-  originalname?: string;
-  size?: number;
-};
-
-function inferAudioMimeType(file: UploadedAudioFile): string | undefined {
-  const mime = file.mimetype?.split(';')[0]?.trim().toLowerCase();
-  if (mime && mime !== 'application/octet-stream') {
-    return file.mimetype;
-  }
-  const name = (file.originalname ?? '').toLowerCase();
-  if (name.endsWith('.webm')) return 'audio/webm';
-  if (name.endsWith('.m4a') || name.endsWith('.mp4')) return 'audio/mp4';
-  if (name.endsWith('.aac')) return 'audio/aac';
-  if (name.endsWith('.ogg') || name.endsWith('.opus')) return 'audio/ogg';
-  if (name.endsWith('.mp3')) return 'audio/mpeg';
-  if (name.endsWith('.wav')) return 'audio/wav';
-  return file.mimetype;
-}
 
 @Injectable()
 export class DailyMessagesService {

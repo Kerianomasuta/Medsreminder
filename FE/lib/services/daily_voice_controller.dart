@@ -35,6 +35,8 @@ abstract class DailyVoicePlayer {
   Stream<Duration> get durationStream;
   Stream<void> get completeStream;
   Future<void> playBytes(Uint8List bytes, {String? mimeType});
+  Future<void> playAsset(String assetPath) async {}
+  Future<void> playFile(String filePath) async {}
   Future<void> pause();
   Future<void> resume();
   Future<void> stop();
@@ -125,6 +127,16 @@ class PluginDailyVoicePlayer implements DailyVoicePlayer {
   @override
   Future<void> playBytes(Uint8List bytes, {String? mimeType}) async {
     await _player.play(BytesSource(bytes, mimeType: mimeType));
+  }
+
+  @override
+  Future<void> playAsset(String assetPath) async {
+    await _player.play(AssetSource(assetPath));
+  }
+
+  @override
+  Future<void> playFile(String filePath) async {
+    await _player.play(DeviceFileSource(filePath));
   }
 
   @override

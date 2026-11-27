@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import io.flutter.embedding.android.FlutterActivity
@@ -14,6 +15,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.medsreminder/wake_lock"
@@ -113,6 +116,67 @@ class MainActivity : FlutterActivity() {
                     }
                     startService(skipIntent)
                     result.success(true)
+                }
+                "setAlarmPreference" -> {
+                    val mode = call.argument<String>("mode") ?: "SYSTEM"
+                    val presetId = call.argument<String>("presetId")
+                    val fadeInSec = call.argument<Number>("fadeInSec")?.toInt() ?: 0
+                    val customFilePath = call.argument<String>("customFilePath")
+                    val voiceFilePath = call.argument<String>("voiceFilePath")
+                    val voiceUpdatedAt = call.argument<String>("voiceUpdatedAt")
+                    val prefs = getSharedPreferences("meds_alarm_prefs", Context.MODE_PRIVATE)
+                    prefs.edit().apply {
+                        putString("mode", mode)
+                        if (presetId != null) putString("preset_id", presetId) else remove("preset_id")
+                        putInt("fade_in_sec", fadeInSec.coerceIn(0, 10))
+                        if (customFilePath != null) putString("custom_file_path", customFilePath)
+                        if (voiceFilePath != null) putString("voice_file_path", voiceFilePath)
+                        if (voiceUpdatedAt != null) putString("voice_updated_at", voiceUpdatedAt)
+                    }.apply()
+                    result.success(true)
+                }
+                "importCustomAlarmAudio" -> {
+                    val sourcePath = call.argument<String>("sourcePath")
+                    if (sourcePath.isNullOrBlank()) {
+                        result.error("INVALID_ARG", "sourcePath is required", null)
+                    } else {
+                        try {
+                            val copiedPath = copyAudioToInternal(sourcePath, "custom_alarm.audio")
+                            val prefs = getSharedPreferences("meds_alarm_prefs", Context.MODE_PRIVATE)
+                            prefs.edit().putString("custom_file_path", copiedPath).apply()
+                            result.success(copiedPath)
+                        } catch (e: Exception) {
+                            result.error("COPY_FAILED", e.message, null)
+                        }
+                    }
+                }
+                "saveVoiceAlarmAudio" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val voiceUpdatedAt = call.argument<String>("voiceUpdatedAt")
+                    if (bytes == null || bytes.isEmpty()) {
+                        result.error("INVALID_ARG", "bytes is required", null)
+                    } else {
+                        try {
+                            val dir = File(filesDir, "alarms")
+                            if (!dir.exists()) dir.mkdirs()
+                            val outFile = File(dir, "caregiver_voice.audio")
+                            FileOutputStream(outFile).use { it.write(bytes) }
+                            val prefs = getSharedPreferences("meds_alarm_prefs", Context.MODE_PRIVATE)
+                            prefs.edit().apply {
+                                putString("voice_file_path", outFile.absolutePath)
+                                if (voiceUpdatedAt != null) putString("voice_updated_at", voiceUpdatedAt)
+                            }.apply()
+                            result.success(outFile.absolutePath)
+                        } catch (e: Exception) {
+                            result.error("SAVE_FAILED", e.message, null)
+                        }
+                    }
+                }
+                "getVoiceAlarmUpdatedAt" -> {
+                    val prefs = getSharedPreferences("meds_alarm_prefs", Context.MODE_PRIVATE)
+                    val path = prefs.getString("voice_file_path", null)
+                    val exists = path != null && File(path).exists()
+                    result.success(if (exists) prefs.getString("voice_updated_at", null) else null)
                 }
                 else -> {
                     result.notImplemented()
@@ -302,6 +366,25 @@ class MainActivity : FlutterActivity() {
             }
         }
         prefs.edit().remove("scheduled_ids").apply()
+    }
+
+    private fun copyAudioToInternal(sourcePath: String, targetName: String): String {
+        val dir = File(filesDir, "alarms")
+        if (!dir.exists()) dir.mkdirs()
+        val outFile = File(dir, targetName)
+        if (sourcePath.startsWith("content://")) {
+            val uri = Uri.parse(sourcePath)
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(outFile).use { output -> input.copyTo(output) }
+            } ?: throw IllegalStateException("Cannot open content URI")
+        } else {
+            val src = File(sourcePath)
+            if (!src.exists()) throw IllegalStateException("Source audio file not found")
+            src.inputStream().use { input ->
+                FileOutputStream(outFile).use { output -> input.copyTo(output) }
+            }
+        }
+        return outFile.absolutePath
     }
 
     private fun wakeUpScreen() {
