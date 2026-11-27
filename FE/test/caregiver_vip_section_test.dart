@@ -57,6 +57,7 @@ void main() {
       expect(find.text('Chọn gói dịch vụ'), findsOneWidget);
       expect(find.text('1 tháng'), findsOneWidget);
       expect(find.text('1 năm'), findsOneWidget);
+      expect(find.text('Gửi thông điệp & ghi âm mỗi ngày'), findsOneWidget);
       expect(find.text('Tạo link thanh toán PayOS'), findsOneWidget);
     });
 
@@ -101,6 +102,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Tap create payment link
+      await tester.ensureVisible(find.text('Tạo link thanh toán PayOS'));
       await tester.tap(find.text('Tạo link thanh toán PayOS'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -155,6 +157,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Create order for MONTH
+      await tester.ensureVisible(find.text('Tạo link thanh toán PayOS'));
       await tester.tap(find.text('Tạo link thanh toán PayOS'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -162,6 +165,7 @@ void main() {
       expect(find.text('Đơn hàng #777888'), findsOneWidget);
 
       // Tap plan YEAR while order is pending
+      await tester.ensureVisible(find.text('1 năm'));
       await tester.tap(find.text('1 năm'));
       await tester.pumpAndSettle();
 
@@ -222,6 +226,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Create order
+      await tester.ensureVisible(find.text('Tạo link thanh toán PayOS'));
       await tester.tap(find.text('Tạo link thanh toán PayOS'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

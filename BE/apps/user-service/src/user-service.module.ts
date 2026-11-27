@@ -5,6 +5,7 @@ import { RedisModule } from '../utils/redis.module.js'
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from './auth/auth.module.js';
 import { BillingModule } from './billing/billing.module.js';
+import { DailyMessagesModule } from './daily-messages/daily-messages.module.js';
 
 
 @Module({
@@ -38,6 +39,7 @@ import { BillingModule } from './billing/billing.module.js';
     UserModule,
     AuthModule,
     BillingModule,
+    DailyMessagesModule,
     RedisModule,
   ],
 })

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../models/daily_message.dart';
 import '../../models/schedule_rule.dart';
+import '../../services/daily_message_api.dart';
+import '../../services/daily_voice_controller.dart';
 import '../../services/notification_service.dart';
 import '../../services/schedule_api.dart';
 import '../../widgets/widgets.dart';
@@ -8,10 +11,18 @@ import '../../widgets/widgets.dart';
 enum _TodayScheduleFilter { all, active, inactive }
 
 class PatientTodayView extends StatefulWidget {
-  const PatientTodayView({super.key, this.api, this.patientId});
+  const PatientTodayView({
+    super.key,
+    this.api,
+    this.patientId,
+    this.dailyMessageApi,
+    this.voicePlayerFactory,
+  });
 
   final ScheduleApi? api;
   final String? patientId;
+  final DailyMessageApi? dailyMessageApi;
+  final DailyVoicePlayer Function()? voicePlayerFactory;
 
   @override
   State<PatientTodayView> createState() => _PatientTodayViewState();
@@ -19,7 +30,10 @@ class PatientTodayView extends StatefulWidget {
 
 class _PatientTodayViewState extends State<PatientTodayView> {
   late final ScheduleApi _api = widget.api ?? ScheduleApi();
+  late final DailyMessageApi _dailyMessageApi =
+      widget.dailyMessageApi ?? DailyMessageApi();
   List<ScheduleRule> _schedules = const [];
+  List<DailyMessage> _dailyMessages = const [];
   bool _loading = true;
   String? _error;
   _TodayScheduleFilter _filter = _TodayScheduleFilter.active;
@@ -38,6 +52,7 @@ class _PatientTodayViewState extends State<PatientTodayView> {
   @override
   void dispose() {
     if (widget.api == null) _api.close();
+    if (widget.dailyMessageApi == null) _dailyMessageApi.close();
     super.dispose();
   }
 
@@ -46,21 +61,45 @@ class _PatientTodayViewState extends State<PatientTodayView> {
       _loading = true;
       _error = null;
     });
+    final messagesFuture = _loadDailyMessagesSafe();
     try {
       final schedules = await _api.list(patientId: widget.patientId);
+      final messages = await messagesFuture;
       if (!mounted) return;
       setState(() {
         _schedules = schedules;
+        _dailyMessages = messages;
         _loading = false;
       });
       await NotificationService.instance.refreshUpcomingMedicationLogs();
     } catch (error) {
+      final messages = await messagesFuture;
       if (!mounted) return;
       setState(() {
+        _dailyMessages = messages;
         _error = error.toString();
         _loading = false;
       });
     }
+  }
+
+  Future<List<DailyMessage>> _loadDailyMessagesSafe() async {
+    try {
+      return await _dailyMessageApi.getTodayForPatient(
+        patientId: widget.patientId,
+      );
+    } catch (_) {
+      return _dailyMessages;
+    }
+  }
+
+  void _onDailyMessageUpdated(DailyMessage updated) {
+    setState(() {
+      _dailyMessages = [
+        for (final item in _dailyMessages)
+          if (item.id == updated.id) updated else item,
+      ];
+    });
   }
 
   bool _isInPrescriptionRange(ScheduleRule rule) {
@@ -179,6 +218,15 @@ class _PatientTodayViewState extends State<PatientTodayView> {
               ],
             ),
           ),
+          if (_dailyMessages.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            DailyStickyNoteSection(
+              messages: _dailyMessages,
+              api: _dailyMessageApi,
+              playerFactory: widget.voicePlayerFactory,
+              onMessageUpdated: _onDailyMessageUpdated,
+            ),
+          ],
           const SizedBox(height: 18),
           _filterBar(),
           const SizedBox(height: 20),

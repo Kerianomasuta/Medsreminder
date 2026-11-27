@@ -590,6 +590,11 @@ class _OverviewPage extends StatelessWidget {
               patientId: bundle.detail.id,
               patientName: bundle.detail.fullName,
             ),
+            const SizedBox(height: 14),
+            CaregiverDailyMessageCard(
+              patientId: bundle.detail.id,
+              patientName: bundle.detail.fullName,
+            ),
             const SizedBox(height: 20),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

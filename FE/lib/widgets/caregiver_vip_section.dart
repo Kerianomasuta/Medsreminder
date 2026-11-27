@@ -777,6 +777,13 @@ class _VipUpgradeModalState extends State<_VipUpgradeModal> with WidgetsBindingO
                                 subtitle:
                                     'Kiểm tra nguy cơ tương tác giữa các thuốc',
                               ),
+                              Divider(height: 16),
+                              _FeatureLine(
+                                icon: Icons.sticky_note_2_rounded,
+                                title: 'Gửi thông điệp & ghi âm mỗi ngày',
+                                subtitle:
+                                    'Dán sticky note & lời nhắn 10s lên trang chủ người thân',
+                              ),
                             ],
                           ),
                         ),
