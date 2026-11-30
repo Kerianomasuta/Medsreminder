@@ -19,6 +19,8 @@ class _AdminPaymentsTabState extends State<AdminPaymentsTab> {
 
   String? _statusFilter;
   String? _planFilter;
+  DateTime? _fromDay;
+  DateTime? _toDay;
   bool _loading = false;
   String? _error;
   int _page = 1;
@@ -63,6 +65,8 @@ class _AdminPaymentsTabState extends State<AdminPaymentsTab> {
         q: text.isEmpty ? null : text,
         status: _statusFilter,
         plan: _planFilter,
+        from: _fromDay == null ? null : _apiDay(_fromDay!),
+        to: _toDay == null ? null : _apiDay(_toDay!),
         page: _page,
       );
       if (!mounted) return;
@@ -90,6 +94,73 @@ class _AdminPaymentsTabState extends State<AdminPaymentsTab> {
       buffer.write(s[i]);
     }
     return '${buffer.toString()} đ';
+  }
+
+  DateTime _today() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  String _apiDay(DateTime day) {
+    final month = day.month.toString().padLeft(2, '0');
+    final date = day.day.toString().padLeft(2, '0');
+    return '${day.year}-$month-$date';
+  }
+
+  String _labelDay(DateTime? day, String empty) {
+    if (day == null) return empty;
+    final month = day.month.toString().padLeft(2, '0');
+    final date = day.day.toString().padLeft(2, '0');
+    return '$date/$month/${day.year}';
+  }
+
+  void _applyRange(DateTime? from, DateTime? to) {
+    var start = from;
+    var end = to;
+    if (start != null && end != null && start.isAfter(end)) {
+      final swap = start;
+      start = end;
+      end = swap;
+    }
+    setState(() {
+      _fromDay = start;
+      _toDay = end;
+      _page = 1;
+    });
+    _loadPayments();
+  }
+
+  void _setPreset(int? days) {
+    if (days == null) {
+      _applyRange(null, null);
+      return;
+    }
+    final today = _today();
+    _applyRange(today.subtract(Duration(days: days - 1)), today);
+  }
+
+  bool _presetSelected(int days) {
+    if (_fromDay == null || _toDay == null) return false;
+    final today = _today();
+    return _sameDay(_toDay!, today) &&
+        _sameDay(_fromDay!, today.subtract(Duration(days: days - 1)));
+  }
+
+  Future<void> _pickDay({required bool isFrom}) async {
+    final initial = (isFrom ? _fromDay : _toDay) ?? _today();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2024),
+      lastDate: _today(),
+      helpText: isFrom ? 'Từ ngày' : 'Đến ngày',
+    );
+    if (picked == null) return;
+    final day = DateTime(picked.year, picked.month, picked.day);
+    _applyRange(isFrom ? day : _fromDay, isFrom ? _toDay : day);
   }
 
   @override
@@ -321,6 +392,60 @@ class _AdminPaymentsTabState extends State<AdminPaymentsTab> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text(
+              'Thời gian tạo',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF475569),
+              ),
+            ),
+            _FilterChip(
+              label: 'Tất cả',
+              selected: _fromDay == null && _toDay == null,
+              onSelected: () => _setPreset(null),
+            ),
+            _FilterChip(
+              label: '7 ngày',
+              selected: _presetSelected(7),
+              onSelected: () => _setPreset(7),
+            ),
+            _FilterChip(
+              label: '30 ngày',
+              selected: _presetSelected(30),
+              onSelected: () => _setPreset(30),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _pickDay(isFrom: true),
+              icon: const Icon(Icons.calendar_today_rounded, size: 16),
+              label: Text(_labelDay(_fromDay, 'Từ ngày')),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _pickDay(isFrom: false),
+              icon: const Icon(Icons.event_rounded, size: 16),
+              label: Text(_labelDay(_toDay, 'Đến ngày')),
+            ),
+            if (_fromDay != null || _toDay != null)
+              TextButton(
+                onPressed: () => _setPreset(null),
+                child: const Text('Xóa lọc ngày'),
+              ),
+          ],
+        ),
         const SizedBox(height: 14),
 
         if (_loading) const LinearProgressIndicator(),
@@ -349,15 +474,13 @@ class _AdminPaymentsTabState extends State<AdminPaymentsTab> {
                 padding: EdgeInsets.all(32),
                 child: Text('Không tìm thấy giao dịch nào.'),
               ),
-            ),
-          for (final row in items) ...[
-            _PaymentTransactionCard(
-              data: row,
+            )
+          else if (items.isNotEmpty)
+            _PaymentsTable(
+              items: items,
               formatCurrency: _formatCurrency,
-              onTap: () => _showPaymentDetail(row),
+              onTap: _showPaymentDetail,
             ),
-            const SizedBox(height: 10),
-          ],
           _PaginationRow(
             page: _page,
             total: _response!.total,
@@ -474,13 +597,22 @@ class _AdminPaymentsTabState extends State<AdminPaymentsTab> {
                     _DetailRow('Trạng thái', status),
                     if (user != null) ...[
                       const Divider(height: 16),
-                      _DetailRow('Khách hàng', user['fullName'] ?? '-'),
+                      _DetailRow('Khách hàng', user['fullName']?.toString() ?? '-'),
                       const Divider(height: 16),
-                      _DetailRow('Email', user['email'] ?? '-'),
+                      _DetailRow('Email', user['email']?.toString() ?? '-'),
+                      const Divider(height: 16),
+                      _DetailRow('Số điện thoại', _textOrDash(user['phone'])),
+                      const Divider(height: 16),
+                      _DetailRow('Vai trò', _roleLabel(user['role']?.toString())),
+                      const Divider(height: 16),
+                      _DetailRow(
+                        'VIP hiện tại',
+                        user['isPremium'] == true ? 'Đang dùng' : 'Không',
+                      ),
                     ],
                     if (paidAt != null) ...[
                       const Divider(height: 16),
-                      _DetailRow('Thời gian', paidAt),
+                      _DetailRow('Thời gian', _formatWhen(paidAt)),
                     ],
                   ],
                 ),
@@ -621,206 +753,131 @@ class _MiniMetric extends StatelessWidget {
   }
 }
 
-class _PaymentTransactionCard extends StatelessWidget {
-  const _PaymentTransactionCard({
-    required this.data,
+class _PaymentsTable extends StatelessWidget {
+  const _PaymentsTable({
+    required this.items,
     required this.formatCurrency,
     required this.onTap,
   });
 
-  final Map<String, dynamic> data;
+  final List<Map<String, dynamic>> items;
   final String Function(num) formatCurrency;
-  final VoidCallback onTap;
-
-  Color _statusColor(String status) {
-    switch (status) {
-      case 'PAID':
-        return const Color(0xFF10B981);
-      case 'FAILED':
-        return const Color(0xFFEF4444);
-      case 'PENDING':
-      default:
-        return const Color(0xFFF59E0B);
-    }
-  }
-
-  String _statusLabel(String status) {
-    switch (status) {
-      case 'PAID':
-        return 'Thành công';
-      case 'FAILED':
-        return 'Thất bại';
-      case 'PENDING':
-      default:
-        return 'Đang chờ';
-    }
-  }
+  final void Function(Map<String, dynamic> row) onTap;
 
   @override
   Widget build(BuildContext context) {
-    final status = data['status']?.toString() ?? 'PENDING';
-    final plan = data['plan']?.toString() ?? 'MONTH';
-    final amount = (data['amount'] as num?) ?? 0;
-    final txnRef = data['txnRef']?.toString() ?? data['id']?.toString() ?? '';
-    final color = _statusColor(status);
-
-    // Extract user info cleanly without raw json string
-    String userName = 'Khách hàng';
-    String userEmail = '';
-    if (data['user'] is Map) {
-      final u = data['user'] as Map;
-      userName = u['fullName']?.toString() ?? userName;
-      userEmail = u['email']?.toString() ?? '';
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        color.withValues(alpha: 0.15),
-                        color.withValues(alpha: 0.05),
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(Icons.payments_rounded, color: color, size: 22),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              userName,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            formatCurrency(amount),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 14,
-                              color: color,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      if (userEmail.isNotEmpty)
-                        Text(
-                          userEmail,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: Color(0xFF64748B),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: plan == 'YEAR'
-                                  ? const Color(0xFFD97706).withValues(alpha: 0.1)
-                                  : const Color(0xFF6366F1).withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              plan == 'YEAR' ? 'VIP NĂM' : 'VIP THÁNG',
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w800,
-                                color: plan == 'YEAR'
-                                    ? const Color(0xFFD97706)
-                                    : const Color(0xFF6366F1),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'Mã: $txnRef',
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                color: Color(0xFF94A3B8),
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    _statusLabel(status),
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ],
+    const headingHeight = 48.0;
+    const rowHeight = 52.0;
+    return SizedBox(
+      height: headingHeight + items.length * rowHeight + 2,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: DataTable(
+            headingRowHeight: headingHeight,
+            dataRowMinHeight: rowHeight,
+            dataRowMaxHeight: rowHeight,
+            headingTextStyle: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF334155),
             ),
+            dataTextStyle: const TextStyle(
+              fontSize: 13,
+              color: Color(0xFF1E293B),
+            ),
+            columns: const [
+              DataColumn(label: Text('Thời gian')),
+              DataColumn(label: Text('Họ tên')),
+              DataColumn(label: Text('Email')),
+              DataColumn(label: Text('Số điện thoại')),
+              DataColumn(label: Text('Vai trò')),
+              DataColumn(label: Text('Gói')),
+              DataColumn(label: Text('Số tiền')),
+              DataColumn(label: Text('Trạng thái')),
+              DataColumn(label: Text('Mã giao dịch')),
+            ],
+            showCheckboxColumn: false,
+            rows: [
+              for (final row in items)
+                DataRow(
+                  onSelectChanged: (_) => onTap(row),
+                  cells: [
+                    DataCell(Text(_formatWhen(row['createdAt']))),
+                    DataCell(Text(_accountName(row))),
+                    DataCell(Text(_accountField(row, 'email'))),
+                    DataCell(Text(_accountField(row, 'phone'))),
+                    DataCell(Text(_roleLabel(_accountRaw(row, 'role')))),
+                    DataCell(Text(_planLabel(row['plan']?.toString()))),
+                    DataCell(Text(formatCurrency((row['amount'] as num?) ?? 0))),
+                    DataCell(Text(_statusLabel(row['status']?.toString()))),
+                    DataCell(Text(row['txnRef']?.toString() ?? '—')),
+                  ],
+                ),
+            ],
           ),
         ),
-      ),
     );
   }
+}
+
+String _accountName(Map<String, dynamic> row) {
+  final name = _accountRaw(row, 'fullName');
+  return name == null || name.isEmpty ? 'Khách hàng' : name;
+}
+
+String _accountField(Map<String, dynamic> row, String key) =>
+    _textOrDash(_accountRaw(row, key));
+
+String? _accountRaw(Map<String, dynamic> row, String key) {
+  final user = row['user'];
+  if (user is! Map) return null;
+  final value = user[key]?.toString();
+  if (value == null || value.isEmpty) return null;
+  return value;
+}
+
+String _textOrDash(dynamic value) {
+  final text = value?.toString() ?? '';
+  return text.isEmpty ? '—' : text;
+}
+
+String _planLabel(String? plan) => plan == 'YEAR' ? 'VIP năm' : 'VIP tháng';
+
+String _roleLabel(String? role) {
+  switch (role) {
+    case 'PATIENT':
+      return 'Bệnh nhân';
+    case 'CARE_GIVER':
+      return 'Người chăm sóc';
+    case 'PHARMACIST':
+      return 'Dược sĩ';
+    case 'ADMIN':
+      return 'Quản trị';
+    default:
+      return '—';
+  }
+}
+
+String _statusLabel(String? status) {
+  switch (status) {
+    case 'PAID':
+      return 'Thành công';
+    case 'FAILED':
+      return 'Thất bại';
+    case 'PENDING':
+      return 'Đang chờ';
+    default:
+      return status == null || status.isEmpty ? '—' : status;
+  }
+}
+
+String _formatWhen(dynamic value) {
+  if (value == null) return '—';
+  final parsed = DateTime.tryParse(value.toString());
+  if (parsed == null) return value.toString();
+  final local = parsed.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(local.day)}/${two(local.month)}/${local.year} ${two(local.hour)}:${two(local.minute)}';
 }
 
 class _DetailRow extends StatelessWidget {
