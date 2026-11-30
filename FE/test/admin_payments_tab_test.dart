@@ -24,6 +24,8 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
 
+      String? paymentFrom;
+      String? paymentTo;
       final mockClient = MockClient((request) async {
         if (request.url.path == '/api/v1/admin/payments/summary') {
           return jsonUtf8({
@@ -59,6 +61,8 @@ void main() {
         }
 
         if (request.url.path == '/api/v1/admin/payments') {
+          paymentFrom = request.url.queryParameters['from'];
+          paymentTo = request.url.queryParameters['to'];
           final q = request.url.queryParameters['q'];
           if (q == '179212310012') {
             return jsonUtf8({
@@ -138,8 +142,15 @@ void main() {
 
       // Verify Initial cards
       expect(find.text('Doanh thu thực tế'), findsOneWidget);
+      expect(find.text('Email'), findsOneWidget);
       expect(find.text('Quy chợ lớn'), findsOneWidget);
       expect(find.text('Kien khoai khung'), findsOneWidget);
+
+      await tester.tap(find.text('7 ngày'));
+      await tester.pumpAndSettle();
+      expect(paymentFrom, isNotNull);
+      expect(paymentTo, isNotNull);
+      expect(paymentFrom!.compareTo(paymentTo!), isNegative);
 
       // Enter search by txnRef: 179212310012
       await tester.enterText(

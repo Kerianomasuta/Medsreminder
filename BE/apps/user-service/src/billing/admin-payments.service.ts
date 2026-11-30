@@ -39,6 +39,8 @@ type UserRow = {
   _id?: unknown;
   fullName?: string;
   email?: string;
+  phone?: string;
+  role?: string;
   isPremium?: boolean;
   premiumExpiresAt?: Date | null;
 };
@@ -158,7 +160,7 @@ export class AdminPaymentsService {
     }
     const rows = await this.users
       .find({ _id: { $in: ids } })
-      .select('fullName email isPremium premiumExpiresAt')
+      .select('fullName email phone role isPremium premiumExpiresAt')
       .lean();
     for (const row of rows) {
       accounts.set(String(row._id), row);
@@ -175,6 +177,8 @@ export class AdminPaymentsService {
             id: String(account._id ?? row.userId ?? ''),
             fullName: account.fullName ?? '',
             email: account.email ?? '',
+            phone: account.phone ?? '',
+            role: account.role ?? '',
             isPremium: account.isPremium === true,
             premiumExpiresAt: account.premiumExpiresAt ?? null,
           }
