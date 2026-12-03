@@ -99,22 +99,30 @@ jobs:
             if [ -z "${DEPLOY_PATH}" ]; then
               DEPLOY_PATH=/opt/medsreminder
             fi
+            if ! git config --global --get-all safe.directory | grep -Fxq "${DEPLOY_PATH}"; then
+              git config --global --add safe.directory "${DEPLOY_PATH}"
+            fi
             cd "${DEPLOY_PATH}"
-            git pull --ff-only origin main
+            git fetch origin main
+            git checkout -B main FETCH_HEAD
             cd BE
             test -n "${REGISTRY}" || { echo "REGISTRY was not passed to EC2"; exit 1; }
             test -n "${IMAGE_TAG}" || { echo "IMAGE_TAG was not passed to EC2"; exit 1; }
             test -n "${GHCR_TOKEN}" || { echo "GHCR_TOKEN was not passed to EC2"; exit 1; }
+            echo "Deploying ${REGISTRY} tag ${IMAGE_TAG}"
             if docker info >/dev/null 2>&1; then
-              DOCKER=(docker)
+              echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
+              REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml pull
+              docker rm -f meds-api-gateway meds-user-service meds-medication-service meds-pharmacy-order-service meds-ai-service || true
+              REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml up -d --remove-orphans
+              docker image prune -f
             elif sudo docker info >/dev/null 2>&1; then
-              DOCKER=(sudo docker)
+              echo "${GHCR_TOKEN}" | sudo docker login ghcr.io -u "${GHCR_USER}" --password-stdin
+              sudo REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml pull
+              sudo docker rm -f meds-api-gateway meds-user-service meds-medication-service meds-pharmacy-order-service meds-ai-service || true
+              sudo REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml up -d --remove-orphans
+              sudo docker image prune -f
             else
               echo "Docker is not available for this SSH user on EC2"
               exit 1
             fi
-            echo "${GHCR_TOKEN}" | "${DOCKER[@]}" login ghcr.io -u "${GHCR_USER}" --password-stdin
-            "${DOCKER[@]}" compose -f docker-compose.prod.yml pull
-            "${DOCKER[@]}" rm -f meds-api-gateway meds-user-service meds-medication-service meds-pharmacy-order-service meds-ai-service || true
-            "${DOCKER[@]}" compose -f docker-compose.prod.yml up -d --remove-orphans
-            "${DOCKER[@]}" image prune -f
