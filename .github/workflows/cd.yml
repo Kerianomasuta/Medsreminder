@@ -110,19 +110,32 @@ jobs:
             test -n "${IMAGE_TAG}" || { echo "IMAGE_TAG was not passed to EC2"; exit 1; }
             test -n "${GHCR_TOKEN}" || { echo "GHCR_TOKEN was not passed to EC2"; exit 1; }
             echo "Deploying ${REGISTRY} tag ${IMAGE_TAG}"
+            df -h /
             if docker info >/dev/null 2>&1; then
-              echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
-              REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml pull
-              docker rm -f meds-api-gateway meds-user-service meds-medication-service meds-pharmacy-order-service meds-ai-service || true
-              REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml up -d --remove-orphans
-              docker image prune -f
+              AS_ROOT=
             elif sudo docker info >/dev/null 2>&1; then
-              echo "${GHCR_TOKEN}" | sudo docker login ghcr.io -u "${GHCR_USER}" --password-stdin
-              sudo REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml pull
-              sudo docker rm -f meds-api-gateway meds-user-service meds-medication-service meds-pharmacy-order-service meds-ai-service || true
-              sudo REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml up -d --remove-orphans
-              sudo docker image prune -f
+              AS_ROOT=sudo
             else
               echo "Docker is not available for this SSH user on EC2"
               exit 1
             fi
+            # Unused images from older deploys fill the disk. Prune before pull.
+            # Do not pass --volumes: database files must stay.
+            ${AS_ROOT} docker system prune -af
+            df -h /
+            echo "${GHCR_TOKEN}" | ${AS_ROOT} docker login ghcr.io -u "${GHCR_USER}" --password-stdin
+            if ! ${AS_ROOT} env REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml pull; then
+              echo "Pull failed. Stopping app containers and deleting old Meds images, then retrying once."
+              ${AS_ROOT} docker rm -f meds-api-gateway meds-user-service meds-medication-service meds-pharmacy-order-service meds-ai-service || true
+              old_images="$(${AS_ROOT} docker images --format '{{.Repository}}:{{.Tag}}' | grep "^${REGISTRY}/" || true)"
+              if [ -n "${old_images}" ]; then
+                echo "${old_images}" | xargs -r ${AS_ROOT} docker rmi -f || true
+              fi
+              ${AS_ROOT} docker system prune -af
+              df -h /
+              ${AS_ROOT} env REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml pull
+            fi
+            ${AS_ROOT} docker rm -f meds-api-gateway meds-user-service meds-medication-service meds-pharmacy-order-service meds-ai-service || true
+            ${AS_ROOT} env REGISTRY="${REGISTRY}" IMAGE_TAG="${IMAGE_TAG}" docker compose -f docker-compose.prod.yml up -d --remove-orphans
+            ${AS_ROOT} docker image prune -af
+            df -h /
